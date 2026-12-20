@@ -11,6 +11,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write            # nur zum Löschen des eigenen Upload-Pakets
 
 concurrency:
   group: preise
@@ -51,6 +52,7 @@ jobs:
           key: preise-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Seite vorbereiten
+        id: paket
         if: steps.preise.outputs.neu == 'ja'
         uses: actions/upload-pages-artifact@v3
         with:
@@ -61,3 +63,11 @@ jobs:
         id: seite
         if: steps.preise.outputs.neu == 'ja'
         uses: actions/deploy-pages@v4
+
+      # Das Paket wird nach dem Veröffentlichen nicht mehr gebraucht und würde nur Speicher belegen.
+      - name: Upload-Paket löschen
+        if: always() && steps.paket.outputs.artifact_id != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/${{ steps.paket.outputs.artifact_id }}"
