@@ -1,11 +1,9 @@
 name: Preise holen
 
 on:
-  schedule:
-    # Blizzard veröffentlicht etwa stündlich. Vier Versuche je Stunde, weil GitHub
-    # geplante Läufe manchmal verspätet oder gar nicht startet.
-    - cron: "6,21,36,51 * * * *"
-  workflow_dispatch: {}      # Knopf "Run workflow"
+  # Gestartet wird alle 10 Minuten von außen (cron-job.org), weil GitHubs eigener Zeitplan
+  # Läufe verspätet oder auslässt. Von Hand geht es mit dem Knopf "Run workflow".
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -23,7 +21,7 @@ jobs:
     timeout-minutes: 20
     environment:
       name: github-pages
-      url: ${{ steps.seite.outputs.page_url }}
+      url: ${{ steps.seite.outputs.page_url || steps.seite2.outputs.page_url || steps.seite3.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -62,6 +60,24 @@ jobs:
       - name: Veröffentlichen
         id: seite
         if: steps.preise.outputs.neu == 'ja'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      # GitHub lehnt das Veröffentlichen gelegentlich ab. Dann etwas warten und noch einmal.
+      - name: Warten
+        if: steps.seite.outcome == 'failure'
+        run: sleep 20
+      - name: Veröffentlichen, 2. Versuch
+        id: seite2
+        if: steps.seite.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Länger warten
+        if: steps.seite2.outcome == 'failure'
+        run: sleep 60
+      - name: Veröffentlichen, 3. Versuch
+        id: seite3
+        if: steps.seite2.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       # Das Paket wird nach dem Veröffentlichen nicht mehr gebraucht und würde nur Speicher belegen.
