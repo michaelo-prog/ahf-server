@@ -190,6 +190,17 @@ def wiederherstellen(site, adresse):
     print("Stand von der eigenen Seite wiederhergestellt.")
 
 
+def veroeffentlicht(adresse, idx):
+    """Steht dieser Stand schon auf der Seite? Wenn nicht, ist ein früheres Veröffentlichen fehlgeschlagen."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{adresse.rstrip('/')}/index.json?t={int(time.time())}", headers={"User-Agent": "AHf-Server"}), timeout=60) as r:
+            return json.load(r).get("erstellt") == json.loads(idx.read_text(encoding="utf-8"))["erstellt"]
+    except urllib.error.HTTPError as e:
+        return e.code != 404
+    except (OSError, ValueError):
+        return True                               # nicht feststellbar: der nächste Lauf prüft wieder
+
+
 # ---------- Lauf ----------
 def main():
     falsch = [s for s in SERVER if s not in REGELN]
@@ -246,6 +257,9 @@ def main():
         idx.write_text(json.dumps({"format": 1, "erstellt": jetzt(), "haeuser": haeuser}, separators=(",", ":")), encoding="utf-8")
         (site / "index.html").write_text("<!doctype html><meta charset=utf-8><title>AHf Database</title>AHf Database: AH-Preise für World of Warcraft Forever. "
                                          "Quelle: Blizzard Battle.net API. Kein Angebot von Blizzard Entertainment.", encoding="utf-8")
+    if not neu and a.adresse and idx.exists() and not veroeffentlicht(a.adresse, idx):
+        print("Letzter Stand fehlt auf der Seite, veröffentliche ihn noch einmal.")
+        neu = 1
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             f.write(f"neu={'ja' if neu else 'nein'}\n")
