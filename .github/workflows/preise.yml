@@ -1,0 +1,63 @@
+name: Preise holen
+
+on:
+  schedule:
+    # Blizzard veröffentlicht etwa stündlich. Vier Versuche je Stunde, weil GitHub
+    # geplante Läufe manchmal verspätet oder gar nicht startet.
+    - cron: "6,21,36,51 * * * *"
+  workflow_dispatch: {}      # Knopf "Run workflow"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: preise
+  cancel-in-progress: false
+
+jobs:
+  preise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.seite.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Gesammelte Preise laden
+        uses: actions/cache/restore@v4
+        with:
+          path: site
+          key: preise-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: preise-
+
+      - name: Neue Preise holen
+        id: preise
+        env:
+          BNET_ID: ${{ secrets.BNET_ID }}
+          BNET_SECRET: ${{ secrets.BNET_SECRET }}
+        run: python preise.py --out site --adresse "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+
+      - name: Gesammelte Preise sichern
+        if: steps.preise.outputs.neu == 'ja'
+        uses: actions/cache/save@v4
+        with:
+          path: site
+          key: preise-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Seite vorbereiten
+        if: steps.preise.outputs.neu == 'ja'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+          retention-days: 1
+
+      - name: Veröffentlichen
+        id: seite
+        if: steps.preise.outputs.neu == 'ja'
+        uses: actions/deploy-pages@v4
