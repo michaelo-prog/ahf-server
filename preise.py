@@ -10,14 +10,19 @@ Ablage je Auktionshaus, z. B. site/eu-110/:
   tag-<tag>.gz      Tageswert: günstigster Preis, Rest Durchschnitt
 site/index.json     was es gibt. Alle Preise in Kupfer pro Stück, alle Zeiten in Unix-Sekunden (UTC).
 """
-import argparse, base64, gzip, json, os, sys, time, urllib.error, urllib.request
+import argparse, base64, gzip, json, os, shutil, sys, time, urllib.error, urllib.request
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+# ===== Hier einstellen, welche Server geholt werden =====
+# Möglich: "pvp", "normal" (PvE), "rp", "rppvp". Mehrere mit Komma, z. B. SERVER = ["pvp", "normal"]
+SERVER = ["pvp"]
+# ========================================================
 
 REGION = "eu"
 REGELN = {"pvp": (110, 113, 116), "normal": (111, 114, 117), "rp": (119, 120, 121), "rppvp": (123, 124, 125)}
 FRAKTIONEN = ("alliance", "horde", "neutral")
-HAEUSER = {nr: (regel, f) for regel, nrn in REGELN.items() for nr, f in zip(nrn, FRAKTIONEN)}
+HAEUSER = {nr: (regel, f) for regel, nrn in REGELN.items() if regel in SERVER for nr, f in zip(nrn, FRAKTIONEN)}
 VARIANTEN = range(12600, 13300)      # Bonus-IDs von "des Bären", "der Eule" usw.
 STUNDE, TAG = 3600, 86400
 STUNDEN_TAGE = 7                     # so lange stündlich
@@ -187,6 +192,9 @@ def wiederherstellen(site, adresse):
 
 # ---------- Lauf ----------
 def main():
+    falsch = [s for s in SERVER if s not in REGELN]
+    if falsch or not SERVER:
+        sys.exit(f"SERVER oben in preise.py stimmt nicht: {falsch or 'leer'}. Möglich: {', '.join(REGELN)}")
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=Path("site"))
     ap.add_argument("--adresse", default="", help="Adresse der veröffentlichten Seite, falls der Zwischenspeicher fehlt")
@@ -228,6 +236,10 @@ def main():
             h["pakete"] = {str(t): paket_stunden(f) for t, f in zeiten(ordner, "paket").items()}
             h["tage"] = list(zeiten(ordner, "tag"))
             haeuser[name] = h
+    for o in site.glob(f"{REGION}-*"):            # abgewählte Server nicht weiter veröffentlichen
+        if o.is_dir() and o.name not in {f"{REGION}-{nr}" for nr in HAEUSER}:
+            shutil.rmtree(o)
+            neu += 1
     if fehler == len(HAEUSER):
         sys.exit("Kein einziges Auktionshaus geladen.")
     if neu:
@@ -237,7 +249,7 @@ def main():
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             f.write(f"neu={'ja' if neu else 'nein'}\n")
-    print(f"Fertig: {neu} Häuser neu, {fehler} gestört.")
+    print(f"Fertig: {neu} Änderungen, {fehler} Häuser gestört. Server: {', '.join(SERVER)}")
 
 
 if __name__ == "__main__":
