@@ -7,10 +7,11 @@ Ablage je Auktionshaus, z. B. site/eu-110/:
   jetzt.gz          neuester Stand mit Varianten: id, bonus, min, markt, median, menge, auktionen
   stunde-<ts>.gz    ein Stundenstand des laufenden Tages: id, min, markt, median, menge, auktionen
   paket-<tag>.gz    alle Stunden eines fertigen Tages, je Item eine Spalte pro Stunde (leer = wie davor, "-" = nicht im AH)
+  sechs-<ts>.gz     6 Stunden zusammengefasst (0, 6, 12, 18 Uhr deutscher Zeit), für alles, was älter als 7 Tage ist
   tag-<tag>.gz      Tageswert: günstigster Preis, Rest Durchschnitt
 site/index.json     was es gibt. Alle Preise in Kupfer pro Stück, alle Zeiten in Unix-Sekunden (UTC).
 """
-import argparse, base64, gzip, json, os, shutil, sys, time, urllib.error, urllib.request
+import argparse, base64, calendar, gzip, json, os, shutil, sys, time, urllib.error, urllib.request
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
@@ -26,7 +27,7 @@ HAEUSER = {nr: (regel, f) for regel, nrn in REGELN.items() if regel in SERVER fo
 VARIANTEN = range(12600, 13300)      # Bonus-IDs von "des Bären", "der Eule" usw.
 STUNDE, TAG = 3600, 86400
 STUNDEN_TAGE = 7                     # so lange stündlich
-TAGE = 29                            # Tageswerte. Blizzard erlaubt höchstens 30 Tage Aufbewahrung.
+TAGE = 29                            # 6-Stunden- und Tageswerte. Blizzard erlaubt höchstens 30 Tage Aufbewahrung.
 
 API = os.environ.get("AHF_API", f"https://{REGION}.api.blizzard.com")
 OAUTH = os.environ.get("AHF_OAUTH", "https://oauth.battle.net/token")
@@ -134,11 +135,60 @@ def paket_stunden(datei):
         return [int(x) for x in f.readline().split("\t")[1:]]
 
 
+def paket_lesen(datei):
+    """{stunde: {id: [min, markt, median, menge, auktionen]}}"""
+    with gzip.open(datei, "rt", encoding="utf-8") as f:
+        staende = [(int(x), {}) for x in f.readline().split("\t")[1:]]
+        for z in f:
+            id, *spalten = z.rstrip("\n").split("\t")
+            w = None
+            for (_, s), x in zip(staende, spalten):
+                if x:
+                    w = None if x == "-" else [int(y) for y in x.split(",")]
+                if w:
+                    s[int(id)] = w
+    return dict(staende)
+
+
+def zusammenfassen(staende):
+    """Günstigster Preis, Rest Durchschnitt über die Stunden, in denen es das Item gab"""
+    r = []
+    for id in sorted(set().union(*staende)):
+        v = [s[id] for s in staende if id in s]
+        r.append([id, min(x[0] for x in v)] + [(sum(x[i] for x in v) + len(v) // 2) // len(v) for i in range(1, 5)])
+    return r
+
+
+def block(ts):
+    """Beginn des 6-Stunden-Blocks nach deutscher Zeit (Sommerzeit: letzter Sonntag im März bis letzter Sonntag im Oktober, 1 Uhr UTC)"""
+    def versatz(ts):
+        jahr = time.gmtime(ts).tm_year
+        von, bis = (calendar.timegm((jahr, m, 31 - (calendar.weekday(jahr, m, 31) + 1) % 7, 1, 0, 0)) for m in (3, 10))
+        return 2 * STUNDE if von <= ts < bis else STUNDE
+    ort = ts + versatz(ts)
+    ort -= ort % (6 * STUNDE)
+    return ort - versatz(ort - STUNDE)
+
+
+def bloecke(ordner, tag):
+    """Bevor die Stunden eines Tages verfallen: 6-Stunden-Werte anlegen. Der letzte Block reicht in den nächsten Tag."""
+    je_block = {}
+    for t in (tag, tag + TAG):
+        datei = ordner / f"paket-{t}.gz"
+        if datei.exists():
+            for ts, s in paket_lesen(datei).items():
+                je_block.setdefault(block(ts), []).append(s)
+    for b, staende in je_block.items():
+        datei = ordner / f"sechs-{b}.gz"
+        if b < tag + TAG and not datei.exists():
+            schreiben(datei, zusammenfassen(staende))
+
+
 def packen(ordner, tag, stunden):
     """Fertiger Tag: Stunden in eine Datei, dazu der Tageswert"""
     ts = sorted(stunden)
     staende = [lesen(stunden[t]) for t in ts]
-    zeilen, tageswert = [["zeit"] + ts], []
+    zeilen = [["zeit"] + ts]
     for id in sorted(set().union(*staende)):
         spalten, vor = [], "-"
         for s in staende:
@@ -146,9 +196,7 @@ def packen(ordner, tag, stunden):
             spalten.append("" if w == vor else w)
             vor = w
         zeilen.append([id] + spalten)
-        v = [s[id] for s in staende if id in s]
-        tageswert.append([id, min(x[0] for x in v)] + [(sum(x[i] for x in v) + len(v) // 2) // len(v) for i in range(1, 5)])
-    schreiben(ordner / f"tag-{tag}.gz", tageswert)
+    schreiben(ordner / f"tag-{tag}.gz", zusammenfassen(staende))
     schreiben(ordner / f"paket-{tag}.gz", zeilen)
     for f in stunden.values():
         f.unlink()
@@ -164,10 +212,12 @@ def pflegen(ordner, nun):
             packen(ordner, tag, stunden)
     for tag, f in zeiten(ordner, "paket").items():
         if tag + TAG <= nun - STUNDEN_TAGE * TAG:
+            bloecke(ordner, tag)
             f.unlink()
-    for tag, f in zeiten(ordner, "tag").items():
-        if tag < heute - TAGE * TAG:
-            f.unlink()
+    for art in ("tag", "sechs"):
+        for ts, f in zeiten(ordner, art).items():
+            if ts < heute - TAGE * TAG:
+                f.unlink()
 
 
 def wiederherstellen(site, adresse):
@@ -183,7 +233,7 @@ def wiederherstellen(site, adresse):
             return
         raise                                     # nicht wegen einer Störung alles verwerfen
     for name, h in json.loads(roh)["haeuser"].items():
-        for d in ["jetzt.gz"] + [f"{a}-{t}.gz" for a, l in (("stunde", h["stunden"]), ("paket", h["pakete"]), ("tag", h["tage"])) for t in l]:
+        for d in ["jetzt.gz"] + [f"{a}-{t}.gz" for a, l in (("stunde", h["stunden"]), ("paket", h["pakete"]), ("tag", h["tage"]), ("sechs", h.get("sechs", []))) for t in l]:
             (site / name).mkdir(parents=True, exist_ok=True)
             (site / name / d).write_bytes(laden(f"{name}/{d}"))
     (site / "index.json").write_bytes(roh)
@@ -246,6 +296,7 @@ def main():
             h["stunden"] = list(zeiten(ordner, "stunde"))
             h["pakete"] = {str(t): paket_stunden(f) for t, f in zeiten(ordner, "paket").items()}
             h["tage"] = list(zeiten(ordner, "tag"))
+            h["sechs"] = list(zeiten(ordner, "sechs"))
             haeuser[name] = h
     for o in site.glob(f"{REGION}-*"):            # abgewählte Server nicht weiter veröffentlichen
         if o.is_dir() and o.name not in {f"{REGION}-{nr}" for nr in HAEUSER}:
