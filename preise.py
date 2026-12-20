@@ -15,8 +15,8 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 # ===== Hier einstellen, welche Server geholt werden =====
-# Möglich: "pvp", "normal" (PvE), "rp", "rppvp". Mehrere mit Komma, z. B. SERVER = ["pvp", "normal"]
-SERVER = ["pvp"]
+# Möglich: "pvp", "normal" (PvE), "rp", "rppvp". Mehrere mit Komma, z. B. SERVER = ["pvp", "rp"]
+SERVER = ["pvp", "normal"]
 # ========================================================
 
 REGION = "eu"
